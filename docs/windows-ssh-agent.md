@@ -187,6 +187,26 @@ was not verified. Windows ARM64 is compile-only. Key signing, 1Password consent
 prompts, real SSH login, IPv6 interop, and native Service Control Manager behavior
 are not covered by these results.
 
+### Linux and Windows OpenSSH identity comparison
+
+On 2026-11-27 at commit `718f22c`, a temporary WSL Unix-socket bridge used
+`client.DialContext` to open one stream per local client to the foreground
+Windows server at `127.0.0.1:55222`, target `ssh-agent`. Both commands below
+succeeded. Comparing the SHA-256 fingerprints in either order, including
+duplicate counts, gave **four identities on each side and zero differences**.
+
+```sh
+# Set agent_socket to the alternate bridge's Unix socket.
+SSH_AUTH_SOCK="$agent_socket" /usr/bin/ssh-add -l -E sha256
+env -u SSH_AUTH_SOCK WSL_INTEROP=/run/WSL/804_interop \
+  /mnt/c/Windows/System32/OpenSSH/ssh-add.exe -l -E sha256
+```
+
+The interop socket path was specific to this WSL session. The comparison
+exercised public identity enumeration with stock OpenSSH clients. Signing and
+SSH login remain untested. The Linux bridge was a test fixture; a packaged
+Unix-socket command and native Windows Service integration remain deferred.
+
 ## Troubleshooting
 
 - A missing-pipe error means the configured provider is unavailable or its name
