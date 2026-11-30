@@ -158,6 +158,7 @@ reconnection or application-byte replay occurs after any failure.
 | `Conn.Read`, `Write` | Ordered stream I/O; Write copies into bounded windows |
 | `Conn.CloseWrite` | Queue reliable EOF; write deadline applies |
 | `Conn.Close` | Abort and release local resources |
+| `Conn.Err` | Concurrent-safe retained terminal cause after Done; nil while alive, unaffected by FIN or individual I/O deadlines |
 | `Conn.Done` | Channel closed on connection failure/Close; FIN alone leaves it open |
 | `SetDeadline`, `SetReadDeadline`, `SetWriteDeadline` | Change current and future I/O deadlines; zero disables |
 
@@ -172,7 +173,10 @@ The public `client` package exposes `Config`, `Conn`, `DefaultConfig`, and
 `DialContext`, plus the transport's sentinel errors for use with `errors.Is`.
 Consumers do not need to import the internal transport package. `Conn.Done`
 signals abort/failure independently of I/O, allowing resource adapters to cancel
-blocked target operations; receiving FIN alone does not signal failure.
+blocked target operations; receiving FIN alone does not signal failure. `Conn.Err`
+retains the first terminal cause even after adapter cleanup calls `Close`, so
+server event logging can distinguish peer inactivity and delivery timeouts from
+secondary cancelled pipe operations. This adds no wire fields or protocol changes.
 
 An endpoint serializes state under a mutex. It has one socket reader and one
 scheduler worker. Socket writes have a configured deadline; closing the endpoint

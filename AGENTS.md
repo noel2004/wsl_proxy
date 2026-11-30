@@ -4,8 +4,9 @@
 
 Build a Go Windows server and a Go Linux client library to proxy Windows-hosted
 communication resources across WSL. The initial target is the Windows OpenSSH
-agent named pipe. Targets are configured when the server starts. Application
-wrappers around the library are a later layer.
+agent named pipe. Targets are configured when the server starts. The Linux
+`wsl-proxy-agent` daemon wraps the client library with a private Unix socket and
+ssh-agent-style shell exports.
 
 Development normally runs in WSL. Cross-compile the Windows executable from Linux
 and use WSL interop for Windows integration testing. Mirrored networking is the
@@ -24,8 +25,11 @@ baseline deployment assumption.
 The module is `github.com/noel2004/wsl_proxy`, requiring Go 1.26.0 with preferred
 toolchain Go 1.26.10. `internal/transport` implements the UDP protocol, stream API,
 and deterministic and socket-level tests. The public `client` wrapper, bounded
-server core, Windows named-pipe adapter, and foreground Windows CLI are implemented.
-Native service integration and Unix-socket application wrappers are deferred.
+server core, Windows named-pipe adapter, foreground Windows CLI, native service
+mode, leveled console/file/Event Log outputs, and the Linux Unix-socket daemon
+are implemented. See `docs/windows-service.md` and `docs/linux-agent.md` for
+deployment. Live agent tests must only enumerate public identities unless
+signing or another privileged agent operation is explicitly requested.
 `docs/windows-ssh-agent.md` records actual Windows/WSL tests against 1Password.
 
 ## Preserve agreed decisions

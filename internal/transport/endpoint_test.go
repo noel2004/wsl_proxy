@@ -277,3 +277,22 @@ func TestConcurrentConnections(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalCauseSurvivesAdapterClose(t *testing.T) {
+	for _, cause := range []error{ErrIdleTimeout, ErrDeliveryTimeout, ErrPeerClosed} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			_, c, _ := connectionPair(t, DefaultConfig())
+			if c.Err() != nil {
+				t.Fatal("live connection has terminal error")
+			}
+			c.ep.mu.Lock()
+			c.ep.failLocked(c, cause)
+			c.ep.mu.Unlock()
+			<-c.Done()
+			c.Close()
+			if !errors.Is(c.Err(), cause) {
+				t.Fatalf("cause overwritten: %v", c.Err())
+			}
+		})
+	}
+}

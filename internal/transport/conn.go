@@ -47,6 +47,15 @@ func (c *Conn) Done() <-chan struct{} {
 	return c.done
 }
 
+// Err returns the terminal cause after Done closes, or nil while alive. The
+// first cause is retained even if an adapter subsequently calls Close. FIN and
+// individual I/O deadline expiry are not terminal failures. Safe for concurrent use.
+func (c *Conn) Err() error {
+	c.ep.mu.Lock()
+	defer c.ep.mu.Unlock()
+	return c.err
+}
+
 // waitChange releases the state lock while waiting. Deadline changes also signal
 // the channel so blocked calls recalculate timers after waking.
 func waitChange(ch <-chan struct{}, deadline time.Time) {

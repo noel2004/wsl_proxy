@@ -83,7 +83,7 @@ Build and launch from WSL:
 ```sh
 make build-windows
 ./bin/wsl-proxy-server-amd64.exe \
-  -listen 127.0.0.1:55222 \
+  -listen 127.0.0.1:22122 \
   -target ssh-agent \
   -ssh-agent
 ```
@@ -99,18 +99,19 @@ supported; combining the two flags is rejected. Linux/macOS meanings of
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `-listen` | `127.0.0.1:55222` | Literal loopback UDP IP and port; port 0 selects an available port |
+| `-listen` | `127.0.0.1:22122` | Literal loopback UDP IP and port; port 0 selects an available port |
 | `-target` | `ssh-agent` | Logical name exposed to clients |
 | `-pipe` | `\\.\pipe\openssh-ssh-agent` | Local Windows byte-pipe path |
 | `-ssh-agent` | `false` | Windows shorthand for selecting the default agent pipe; mutually exclusive with `-pipe` |
 | `-max-sessions` | `128` | Active target sessions, including opens in progress |
 | `-open-timeout` | `5s` | Maximum wait to open a busy pipe |
-| `-debug` | `false` | Log target-open and forwarding failures to stderr |
+| `-debug` | `false` | Alias for `-log-level debug`; failures are already logged at info/warn/error levels |
 
 The stdout readiness line reports the bound address and configured target. It
 does not assert the pipe exists: each connection opens it lazily. Normal logs go
 to stderr. Ctrl+C cancels pending opens, closes the listener and target handles,
-and joins forwarding workers. No Windows Service wrapper is implemented.
+and joins forwarding workers. Native service mode, install/update commands, and
+console/file/Event Log options are described in [Windows service deployment](windows-service.md).
 
 The transport retains its server-wide 65,535-ID ceiling, FIFO allocation,
 quarantine, and 64 MiB default payload budget. The server separately admits up to
@@ -161,7 +162,7 @@ and disconnect/shutdown cleanup.
 For the live agent, start the CLI in one WSL terminal, then run in another:
 
 ```sh
-WSL_PROXY_TEST_ADDR=127.0.0.1:55222 \
+WSL_PROXY_TEST_ADDR=127.0.0.1:22122 \
   go test -v -count=1 ./client -run TestWindowsAgentInterop
 ```
 
@@ -205,7 +206,9 @@ env -u SSH_AUTH_SOCK WSL_INTEROP=/run/WSL/804_interop \
 The interop socket path was specific to this WSL session. The comparison
 exercised public identity enumeration with stock OpenSSH clients. Signing and
 SSH login remain untested. The Linux bridge was a test fixture; a packaged
-Unix-socket command and native Windows Service integration remain deferred.
+Unix-socket command remained deferred. Native service support was added later;
+these historical agent results do not verify service-account access. The packaged
+Linux daemon is now available; see [Linux SSH-agent daemon](linux-agent.md).
 
 ## Troubleshooting
 
@@ -214,7 +217,8 @@ Unix-socket command and native Windows Service integration remain deferred.
   the native agent simultaneously is not required.
 - Access denied usually requires checking the launching Windows account and pipe
   ACL. Run the proxy as the normal desktop user associated with the agent.
-- `-debug` shows target failures without logging application bytes. A successful
+- Target failures are logged at warn/error by default; `-debug` adds target-open
+  diagnostics without logging application bytes. A successful
   UDP dial followed by reset can mean a missing target, open failure, or overload.
 - A connect timeout can indicate that the Windows process is absent, loopback
   reachability differs from the assumed WSL configuration, or filtering blocks

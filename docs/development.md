@@ -6,9 +6,10 @@ The module is `github.com/noel2004/wsl_proxy`, requiring Go 1.26.0 and preferrin
 the Go 1.26.10 toolchain. The transport package implements reliable UDP streams
 with deterministic state-machine tests and Linux/Windows UDP integration tests.
 The public client wrapper, bounded forwarding core, Windows named-pipe adapter,
-and foreground Windows CLI are implemented. Native service integration and a
-Unix-socket application wrapper remain deferred. `golang.org/x/sys/windows`
-provides typed Win32 pipe calls; builds do not require CGO.
+foreground Windows CLI, native service lifecycle/installation, and leveled
+console/file/Event Log outputs are implemented. The Linux `wsl-proxy-agent`
+daemon adds a private Unix-socket wrapper and POSIX-shell exports. `golang.org/x/sys/windows` provides typed Win32 pipe and service
+calls; builds do not require CGO.
 
 The behavioral contract is in [protocol.md](protocol.md). The implemented wire
 encoding, lifecycle, and API are specified in [wire-v1.md](wire-v1.md).
@@ -17,26 +18,29 @@ encoding, lifecycle, and API are specified in [wire-v1.md](wire-v1.md).
 
 | Location | Responsibility |
 | --- | --- |
-| `cmd/wsl-proxy-server/` | Windows foreground entry point, flags, and configuration |
+| `cmd/wsl-proxy-server/` | Windows foreground/service entry point, flags, and configuration |
+| `cmd/wsl-proxy-agent/` | Linux daemon/foreground entry point, re-exec readiness, and shell exports |
+| `internal/agent/` | Private Unix socket ownership, bounded client connections, and forwarding via the public client library |
 | `client/` | Importable Go client library and connection API |
 | `internal/transport/` | Platform-independent packet codec, connection state, windows, ACKs, retries, and scheduling |
 | `internal/server/` | Target registry, admission, connection lifecycle, and forwarding |
 | `internal/target/` | Windows resource adapters, beginning with named pipes |
-| `internal/service/` | Optional Windows Service lifecycle and logging integration |
+| `internal/service/` | Windows Service lifecycle, registration, and executable-path updates |
+| `internal/logging/` | Leveled console, rotating JSON files, and Windows Event Log sinks |
 | `internal/testpipe/` | Isolated Windows named-pipe fixtures for runtime tests |
 | `e2e-bench/` | Configurable in-process datagram network, end-to-end benchmark, and transport client usage example |
 | `formal/transport/` | Quint abstraction of established transport lifecycle, fault scenarios, and finite-state liveness checks |
 
-Only `internal/service` remains a reserved package; no service wrapper is implemented.
 Keep the transport testable on Linux without a running Windows host. Use Windows
 build constraints or `_windows.go` files for platform-specific implementation.
 Prefer dependencies that preserve straightforward cross-compilation without
 CGO. Do not introduce KCP or QUIC as the transport without revisiting the agreed
 custom-stack decision.
 
-The foreground server logs to stdout/stderr and handles terminal shutdown. Any
-future Service Control Manager wrapper must share the forwarding core. Service
-account selection would affect resource access and remains a deployment setting.
+The foreground server logs to stdout/stderr and handles terminal shutdown. The
+Service Control Manager wrapper shares the forwarding core and only reports
+Running after a successful bind. Service account selection affects resource
+access; see [Windows service deployment](windows-service.md).
 
 ## Build and test workflow
 
@@ -99,9 +103,20 @@ foreground operation under the launching user's Windows identity.
 Run `make test-windows` from WSL to execute the Windows test suite through
 interop. It creates isolated named-pipe fixtures and skips the real agent unless
 explicitly selected. With the Windows CLI running, use
-`WSL_PROXY_TEST_ADDR=127.0.0.1:55222 go test -v -count=1 ./client -run TestWindowsAgentInterop`
+`WSL_PROXY_TEST_ADDR=127.0.0.1:22122 go test -v -count=1 ./client -run TestWindowsAgentInterop`
 to request public identities through the full Linux/Windows path. See
 [Windows SSH-agent findings](windows-ssh-agent.md) for exact scope and results.
+
+Build the Linux/WSL daemon with `make build-linux` (optional `LINUX_ARCH=arm64`
+for cross-compilation). Use `eval "$(./bin/wsl-proxy-agent -s)"` to configure the
+current shell. The opt-in public-identity-only check uses stock `ssh-add -l`:
+
+```sh
+WSL_PROXY_TEST_ADDR=127.0.0.1:22122 \
+  go test -v -count=1 ./cmd/wsl-proxy-agent -run '^TestWindowsSSHAdd$'
+```
+
+No signing or private-key operations are tested.
 
 ## Implementation milestones
 
@@ -115,9 +130,11 @@ to request public identities through the full Linux/Windows path. See
    arguments, Windows runtime tests, and actual WSL-to-1Password identity queries.
    Only loopback binds are accepted. Authentication and broader deployment remain
    future work; native OpenSSH runtime/signing still need verification.
-5. Add optional native service integration around the same server core.
-6. Build application wrappers on the client library, including a Unix socket
-   bridge if desired.
+5. Implemented: optional native service integration around the same server core,
+   install/update commands, and leveled console/file/Event Log records. See the
+   service guide for runtime verification limits.
+6. Implemented: Linux Unix-socket SSH-agent daemon on the public client library,
+   with detached/foreground modes and shell exports. See [linux-agent.md](linux-agent.md).
 
 Keep connection admission, buffer budgets, and target handles bounded. Treat the
 65,535 connection ceiling as a design capacity until actual load testing

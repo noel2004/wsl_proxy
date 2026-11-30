@@ -1,7 +1,8 @@
 GO ?= go
 WINDOWS_ARCH ?= amd64
+LINUX_ARCH ?= $(shell $(GO) env GOARCH)
 
-.PHONY: check fmt fmt-check test vet build build-windows test-windows
+.PHONY: check fmt fmt-check test vet build build-windows build-linux test-windows
 
 check: fmt-check vet test build build-windows
 
@@ -24,7 +25,7 @@ vet:
 build:
 	$(GO) build ./...
 
-# Compile all Windows packages and the foreground executable, without CGO.
+# Compile all Windows packages and the foreground/service executable, without CGO.
 build-windows:
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build ./...
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build -o bin/wsl-proxy-server-$(WINDOWS_ARCH).exe ./cmd/wsl-proxy-server
@@ -33,3 +34,7 @@ build-windows:
 # WINDOWS_ARCH must match the Windows host (or an architecture it can execute).
 test-windows:
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) test -count=1 -exec env ./...
+
+# Build the Linux/WSL SSH-agent socket daemon without CGO.
+build-linux:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(LINUX_ARCH) $(GO) build -o bin/wsl-proxy-agent ./cmd/wsl-proxy-agent

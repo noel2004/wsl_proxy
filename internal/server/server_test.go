@@ -223,3 +223,28 @@ func TestShutdownClosesBlockedTarget(t *testing.T) {
 		t.Fatalf("target close: %v", err)
 	}
 }
+
+func TestDisconnectEventClassification(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, test := range []struct {
+		ctx           context.Context
+		terminal, err error
+		level         slog.Level
+		reason        string
+	}{
+		{cancelled, transport.ErrPeerClosed, nil, slog.LevelInfo, "server_shutdown"},
+		{context.Background(), transport.ErrIdleTimeout, context.Canceled, slog.LevelWarn, "peer_idle_timeout"},
+		{context.Background(), transport.ErrDeliveryTimeout, net.ErrClosed, slog.LevelWarn, "delivery_timeout"},
+		{context.Background(), transport.ErrPeerClosed, context.Canceled, slog.LevelInfo, "peer_closed"},
+		{context.Background(), nil, &openError{context.DeadlineExceeded}, slog.LevelWarn, "target_open_timeout"},
+		{context.Background(), nil, &openError{errors.New("access denied")}, slog.LevelError, "target_open_failed"},
+		{context.Background(), net.ErrClosed, errors.New("pipe write failed"), slog.LevelError, "forward_error"},
+		{context.Background(), nil, nil, slog.LevelInfo, "stream_closed"},
+	} {
+		level, reason := disconnectReason(test.ctx, test.terminal, test.err)
+		if level != test.level || reason != test.reason {
+			t.Errorf("got %s/%s, want %s/%s", level, reason, test.level, test.reason)
+		}
+	}
+}

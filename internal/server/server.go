@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/noel2004/wsl_proxy/internal/transport"
@@ -35,7 +37,10 @@ func DefaultConfig() Config {
 
 // Server owns a snapshot of its configuration. Each Serve call owns its listener
 // and active targets until shutdown; create a single listener for the global ID pool.
-type Server struct{ cfg Config }
+type Server struct {
+	cfg         Config
+	nextSession atomic.Uint64
+}
 
 // New validates configuration and copies the registry, so later map changes
 // cannot change the resources exposed by this server.
@@ -79,24 +84,31 @@ func (s *Server) Serve(ctx context.Context, listener *transport.Listener) error 
 		}
 		open, ok := s.cfg.Targets[conn.Target()]
 		if !ok {
+			s.cfg.Logger.Warn("connection rejected", "event", "connection_rejected", "reason", "unknown_target", "target", conn.Target(), "peer", conn.RemoteAddr())
 			conn.Close()
 			continue
 		}
 		select {
 		case slots <- struct{}{}:
 		default:
+			s.cfg.Logger.Warn("connection rejected", "event", "connection_rejected", "reason", "capacity", "target", conn.Target(), "peer", conn.RemoteAddr())
 			conn.Close()
 			continue
 		}
 		workers.Add(1)
+		logger := s.cfg.Logger.With("session", s.nextSession.Add(1), "target", conn.Target(), "peer", conn.RemoteAddr())
+		logger.Info("client connected", "event", "connection_opened")
 		go func() {
 			defer workers.Done()
 			defer func() { <-slots }()
 			defer conn.Close()
 			err := s.serveConnection(ctx, conn, open)
-			if err != nil && ctx.Err() == nil {
-				s.cfg.Logger.Debug("target connection ended", "target", conn.Target(), "peer", conn.RemoteAddr(), "error", err)
+			terminal := conn.Err()
+			level, reason := disconnectReason(ctx, terminal, err)
+			if terminal != nil && !errors.Is(terminal, net.ErrClosed) {
+				err = terminal
 			}
+			logger.Log(context.Background(), level, "client disconnected", "event", "connection_closed", "reason", reason, "error", err)
 		}()
 	}
 }
@@ -120,9 +132,45 @@ func (s *Server) serveConnection(ctx context.Context, conn *transport.Conn, open
 	target, err := open(openCtx)
 	stop()
 	if err != nil {
-		return fmt.Errorf("open target: %w", err)
+		return &openError{err}
 	}
+	s.cfg.Logger.Debug("target opened", "event", "target_opened", "target", conn.Target(), "peer", conn.RemoteAddr())
 	return forward(ctx, conn, target)
+}
+
+type openError struct{ error }
+
+func (e *openError) Error() string { return "open target: " + e.error.Error() }
+func (e *openError) Unwrap() error { return e.error }
+
+// Transport cancellation can race either copy worker or a pending target open.
+// Prefer its retained terminal cause over cancellation/closed-handle side effects.
+// A peer RESET is also sent by ordinary Conn.Close; it cannot prove a client crash.
+func disconnectReason(ctx context.Context, terminal, err error) (slog.Level, string) {
+	if ctx.Err() != nil {
+		return slog.LevelInfo, "server_shutdown"
+	}
+	switch {
+	case errors.Is(terminal, transport.ErrIdleTimeout):
+		return slog.LevelWarn, "peer_idle_timeout"
+	case errors.Is(terminal, transport.ErrDeliveryTimeout):
+		return slog.LevelWarn, "delivery_timeout"
+	case errors.Is(terminal, transport.ErrPeerClosed):
+		return slog.LevelInfo, "peer_closed"
+	case terminal != nil && !errors.Is(terminal, net.ErrClosed):
+		return slog.LevelError, "transport_error"
+	}
+	var opening *openError
+	if errors.As(err, &opening) {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return slog.LevelWarn, "target_open_timeout"
+		}
+		return slog.LevelError, "target_open_failed"
+	}
+	if err == nil || errors.Is(err, net.ErrClosed) {
+		return slog.LevelInfo, "stream_closed"
+	}
+	return slog.LevelError, "forward_error"
 }
 
 // forward keeps only two 32 KiB copy buffers beyond the transport windows.

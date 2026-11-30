@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +95,56 @@ func TestRunConfiguredPipeAndShutdown(t *testing.T) {
 	cancel()
 	if _, err = s.Read(make([]byte, 1)); err != io.EOF {
 		t.Fatalf("target shutdown: %v", err)
+	}
+}
+
+func TestServiceOptionsAndCanonicalArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"-service", "-install-service"}, {"-service", "-listen", "127.0.0.1:0"},
+		{"-install-service", "-service-name", `bad\source`}, {"-log-output", "file"},
+		{"-log-level", "verbose"}, {"-debug", "-log-level", "info"},
+		{"-ssh-agent", "-pipe", `\\.\pipe\test`},
+	} {
+		if _, err := parseOptions(args, io.Discard); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	o, err := parseOptions([]string{"-install-service", "-log-output", "file,eventlog", "-log-dir", `C:\ProgramData\WSL Proxy\logs`, "-pipe", `\\.\pipe\custom pipe`, "-target", `name with "quotes"`}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := parseOptions(o.serviceArgs(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runtime.service || runtime.install || runtime.pipe != o.pipe || runtime.target != o.target || runtime.log != o.log {
+		t.Fatalf("configuration lost: %+v", runtime)
+	}
+	foreground, _ := parseOptions(nil, io.Discard)
+	service, _ := parseOptions([]string{"-service"}, io.Discard)
+	if foreground.listen != defaultListen || foreground.log.Output != "console" || service.log.Output != "eventlog" {
+		t.Fatal("wrong mode defaults")
+	}
+}
+
+func TestBindFailureIsRecordedToFile(t *testing.T) {
+	listener, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	dir := t.TempDir()
+	err = run(context.Background(), []string{"-listen", listener.LocalAddr().String(), "-log-output", "file", "-log-dir", dir}, io.Discard, io.Discard)
+	if err == nil {
+		t.Fatal("occupied port accepted")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "WSLProxy.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"event":"listen_failed"`, `"level":"ERROR"`, `excludedportrange`, `"event":"server_failed"`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("missing %s: %s", want, data)
+		}
 	}
 }
