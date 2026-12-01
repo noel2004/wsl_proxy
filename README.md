@@ -12,6 +12,11 @@ clients.
 
 ## Run the Windows server from WSL
 
+Install the Linux build tools `openssl` (3.x) and `osslsigncode`. Each Windows
+server build creates an Authenticode signature using your local development
+certificate. See [Windows build signing](docs/development.md#windows-build-signing)
+for setup and verification.
+
 ```sh
 make build-windows
 ./bin/wsl-proxy-server-amd64.exe -ssh-agent

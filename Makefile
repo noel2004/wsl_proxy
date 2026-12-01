@@ -25,10 +25,10 @@ vet:
 build:
 	$(GO) build ./...
 
-# Compile all Windows packages and the console executable without CGO.
+# Compile all Windows packages and publish the signed console executable.
 build-windows:
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build ./...
-	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build -o bin/wsl-proxy-server-$(WINDOWS_ARCH).exe ./cmd/wsl-proxy-server
+	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) sh scripts/build-windows-exe.sh $(GO)
 
 # WSL only: env launches the cross-compiled test binaries through Windows interop.
 # WINDOWS_ARCH must match the Windows host (or an architecture it can execute).

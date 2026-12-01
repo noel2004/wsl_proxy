@@ -120,7 +120,35 @@ WSL_PROXY_TEST_ADDR=127.0.0.1:22122 \
   go test -v -count=1 ./cmd/wsl-proxy-agent -run '^TestWindowsSSHAdd$'
 ```
 
-No signing or private-key operations are tested.
+The live SSH-agent check only enumerates public identities.
+
+## Windows build signing
+
+On Ubuntu, install the signing tools once with
+`sudo apt install --no-install-recommends openssl osslsigncode`.
+The build uses OpenSSL 3.x, `flock` from util-linux, and GNU coreutils on the
+Linux build host. Both `make build-windows` and the Windows step of `make check`
+sign the server executable with SHA-256 and verify it before replacing the
+artifact in `bin/`. Signing works offline.
+
+The first build generates a self-signed RSA code-signing certificate valid for
+ten years. Both architectures and future builds reuse the identity in
+`${XDG_DATA_HOME:-$HOME/.local/share}/wsl-proxy/signing/`. Keep `key.pem`
+private. It is stored unencrypted for unattended builds, with owner-only access.
+`cert.pem` is the public certificate. Windows reports an untrusted publisher
+unless the machine already trusts this certificate. Trust configuration is a
+separate Windows administrator or user decision.
+
+The [deployment certificate](../deploy/wsl-proxy-signing.cer) is a DER copy
+of the public certificate for the current AMD64 and ARM64 executables. A build
+host that generates its own signing identity needs its own deployment certificate.
+
+To check the executable against your local certificate and display its signer:
+
+```sh
+osslsigncode verify -CAfile "${XDG_DATA_HOME:-$HOME/.local/share}/wsl-proxy/signing/cert.pem" \
+  -in bin/wsl-proxy-server-amd64.exe
+```
 
 ## Implementation milestones
 
