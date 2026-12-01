@@ -36,8 +36,9 @@ signing or another privileged agent operation is explicitly requested.
 
 - Implement a custom reliable UDP transport; do not substitute KCP, QUIC, or TCP
   without an explicit design change.
-- Run the Windows server in the foreground, with readiness on stdout and logs
-  on stderr by default.
+- Run the Windows server in the foreground by default, with readiness on stdout
+  and logs on stderr. Task Scheduler uses `-logon-task` for windowless execution
+  with Windows Event Log output.
 - Keep the Linux interface a reusable Go library. Prefer a `net.Conn`-compatible
   stream API when settling its public interface.
 - Use a server-wide ceiling of 65,535 logical connections, FIFO allocation of

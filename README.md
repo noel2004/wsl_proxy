@@ -31,6 +31,10 @@ Windows Logs → Application**, use `-log-output console,eventlog` and look for
 source `WSLProxy`. Use `-log-level` to select `debug`, `info` (default), `warn`,
 or `error`.
 
+To start the proxy at sign-in without a console window, launch the same executable
+directly from Task Scheduler with `-logon-task -ssh-agent`. Task runs log to the
+Windows Application log by default. See the [Task Scheduler setup](docs/windows-logon-task.md).
+
 Only loopback binds are accepted. The transport has no authentication or
 encryption: local clients can access the agent through the proxy's Windows
 identity. Use this initial version only on a trusted local host. For 1Password,

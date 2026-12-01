@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"flag"
 	"io"
 	"net"
 	"os"
@@ -16,18 +18,18 @@ import (
 	"github.com/noel2004/wsl_proxy/internal/testpipe"
 )
 
-func TestRunValidation(t *testing.T) {
+func TestOptionValidation(t *testing.T) {
 	for _, args := range [][]string{
 		{"-listen", "0.0.0.0:55222"}, {"-listen", ":55222"}, {"-listen", "localhost:55222"},
 		{"-pipe", `C:\file`}, {"-target", ""}, {"-max-sessions", "0"}, {"-open-timeout", "0"},
 		{"-log-output", "file"}, {"-log-level", "verbose"}, {"-debug", "-log-level", "info"},
 		{"-ssh-agent", "-pipe", `\\.\pipe\test`}, {"unexpected"},
 	} {
-		if err := run(context.Background(), args, io.Discard, io.Discard); err == nil {
+		if _, err := parseOptions(args, io.Discard); err == nil {
 			t.Errorf("accepted %v", args)
 		}
 	}
-	if err := run(context.Background(), []string{"-help"}, io.Discard, io.Discard); err != nil {
+	if _, err := parseOptions([]string{"-help"}, io.Discard); !errors.Is(err, flag.ErrHelp) {
 		t.Fatal(err)
 	}
 }
@@ -42,10 +44,14 @@ func TestRunConfiguredPipeAndShutdown(t *testing.T) {
 	defer cancel()
 	reader, writer := io.Pipe()
 	defer reader.Close()
+	o, err := parseOptions([]string{"-listen", "127.0.0.1:0", "-pipe", fixture.Path, "-target", "custom"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		defer writer.Close()
-		done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-pipe", fixture.Path, "-target", "custom"}, writer, io.Discard)
+		done <- serve(ctx, o, writer, io.Discard)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -104,12 +110,21 @@ func TestRunConfiguredPipeAndShutdown(t *testing.T) {
 }
 
 func TestDefaultOptions(t *testing.T) {
-	o, err := parseOptions(nil, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o.listen != defaultListen || o.log.Output != "console" {
-		t.Fatalf("unexpected defaults: %+v", o)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "console"},
+		{[]string{"-logon-task"}, "eventlog"},
+		{[]string{"-logon-task", "-log-output", "file", "-log-dir", "logs"}, "file"},
+	} {
+		o, err := parseOptions(tc.args, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.listen != defaultListen || o.log.Output != tc.want {
+			t.Fatalf("%v: unexpected options %+v", tc.args, o)
+		}
 	}
 }
 
@@ -120,8 +135,11 @@ func TestBindFailureIsRecordedToFile(t *testing.T) {
 	}
 	defer listener.Close()
 	dir := t.TempDir()
-	err = run(context.Background(), []string{"-listen", listener.LocalAddr().String(), "-log-output", "file", "-log-dir", dir}, io.Discard, io.Discard)
-	if err == nil {
+	o, err := parseOptions([]string{"-listen", listener.LocalAddr().String(), "-log-output", "file", "-log-dir", dir}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serve(context.Background(), o, io.Discard, io.Discard); err == nil {
 		t.Fatal("occupied port accepted")
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "WSLProxy.log"))

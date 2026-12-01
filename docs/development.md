@@ -90,6 +90,15 @@ make build-windows
 Use `WINDOWS_ARCH=arm64` for an ARM64 Windows host; the artifact is then
 `bin/wsl-proxy-server-arm64.exe`. Windows cross-compilation does not execute tests.
 
+Both Windows builds use the console subsystem and embed
+`cmd/wsl-proxy-server/app.manifest` as resource ID 1. Go links the checked-in
+architecture-specific `.syso` files. After editing the manifest, regenerate both
+files from the repository root with
+`go generate cmd/wsl-proxy-server/resources_windows.go`. Windows tests compare
+the embedded resource with the source XML and exercise console allocation,
+detachment, and interactive Ctrl+C shutdown. See the
+[Task Scheduler setup](windows-logon-task.md) for the windowless launch arguments.
+
 Under WSL with interop enabled, run the built Windows executable from the Linux
 shell for foreground integration testing. Test UDP communication in the actual
 mirrored-network configuration before relying on localhost connectivity. Check

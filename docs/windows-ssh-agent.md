@@ -101,14 +101,15 @@ supported; combining the two flags is rejected. Linux/macOS meanings of
 | `-target` | `ssh-agent` | Logical name exposed to clients |
 | `-pipe` | `\\.\pipe\openssh-ssh-agent` | Local Windows byte-pipe path |
 | `-ssh-agent` | `false` | Windows shorthand for selecting the default agent pipe; mutually exclusive with `-pipe` |
+| `-logon-task` | `false` | Run without a console window when launched by Task Scheduler |
 | `-max-sessions` | `128` | Active target sessions, including opens in progress |
 | `-open-timeout` | `5s` | Maximum wait to open a busy pipe |
-| `-log-output` | `console` | One or more comma-separated destinations, `console` (stderr), `file` (JSON lines), or `eventlog` (Windows Application log) |
+| `-log-output` | `console` in a terminal, `eventlog` with `-logon-task` | One or more comma-separated destinations, `console` (stderr), `file` (JSON lines), or `eventlog` (Windows Application log) |
 | `-log-dir` | Unset | Required for file output. Relative directories resolve from the executable's directory |
 | `-log-level` | `info` | Minimum severity (`debug`, `info`, `warn`, or `error`) |
 | `-debug` | `false` | Alias for `-log-level debug`; failures are already logged at info/warn/error levels |
 
-The stdout readiness line reports the bound address and configured target.
+In a terminal, the stdout readiness line reports the bound address and configured target.
 Each connection opens the pipe on demand. Ctrl+C cancels pending opens, closes
 the listener and target handles, and joins forwarding workers.
 

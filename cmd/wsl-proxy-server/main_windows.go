@@ -1,7 +1,8 @@
-// wsl-proxy-server runs a loopback Windows byte-stream proxy in the console.
+// wsl-proxy-server runs a loopback Windows byte-stream proxy from a terminal or Task Scheduler.
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -10,18 +11,15 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/noel2004/wsl_proxy/internal/logging"
 	"github.com/noel2004/wsl_proxy/internal/server"
 	"github.com/noel2004/wsl_proxy/internal/target"
 	"github.com/noel2004/wsl_proxy/internal/transport"
-	"golang.org/x/sys/windows"
 )
 
 const defaultListen = "127.0.0.1:22122"
@@ -30,23 +28,53 @@ type options struct {
 	listen, pipe, target string
 	maxSessions          int
 	openTimeout          time.Duration
+	logonTask            bool
 	log                  logging.Config
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// A launcher can pass down an ignore-Ctrl+C flag. Restore delivery to
-	// Go's signal handler once its cancellation context is ready.
-	setCtrlHandler := windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
-	if ok, _, err := setCtrlHandler.Call(0, 0); ok == 0 && !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
-		fmt.Fprintln(os.Stderr, "enable console interrupts:", err)
-		os.Exit(1)
-	}
-	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	if err := runCommand(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// runCommand configures this process's console once, before logging or serving.
+// Buffer flag diagnostics until the terminal's standard handles are ready.
+func runCommand(args []string) error {
+	var diagnostics bytes.Buffer
+	o, parseErr := parseOptions(args, &diagnostics)
+	if o.logonTask && parseErr == nil {
+		if err := detachTaskConsole(); err != nil {
+			return err
+		}
+		return serve(context.Background(), o, io.Discard, os.Stderr)
+	}
+
+	attached, err := attachParentConsole()
+	if err != nil {
+		return err
+	}
+	if parseErr != nil {
+		fmt.Fprint(os.Stderr, diagnostics.String())
+		if errors.Is(parseErr, flag.ErrHelp) {
+			return nil
+		}
+		return parseErr
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if attached {
+		done := make(chan struct{})
+		unregister, err := consoleShutdown(cancel, done)
+		if err != nil {
+			return err
+		}
+		defer unregister()
+		defer close(done)
+	}
+	return serve(ctx, o, os.Stdout, os.Stderr)
 }
 
 // parseOptions validates the configuration before opening files or binding UDP.
@@ -54,13 +82,14 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	var o options
 	flags := flag.NewFlagSet("wsl-proxy-server", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.BoolVar(&o.logonTask, "logon-task", false, "run without a console window for Task Scheduler")
 	flags.StringVar(&o.listen, "listen", defaultListen, "loopback UDP IP:port (0 chooses a free port)")
 	flags.StringVar(&o.pipe, "pipe", target.DefaultAgentPipe, `Windows target pipe, e.g. \\.\pipe\openssh-ssh-agent`)
 	sshAgent := flags.Bool("ssh-agent", false, `shorthand for -pipe \\.\pipe\openssh-ssh-agent (cannot combine with -pipe)`)
 	flags.StringVar(&o.target, "target", "ssh-agent", "logical target name clients may select")
 	flags.IntVar(&o.maxSessions, "max-sessions", 128, "maximum active target connections, including pending opens")
 	flags.DurationVar(&o.openTimeout, "open-timeout", 5*time.Second, "maximum wait for a busy target pipe")
-	flags.StringVar(&o.log.Output, "log-output", "console", "comma-separated log destinations: console, file, eventlog")
+	flags.StringVar(&o.log.Output, "log-output", "", "comma-separated log destinations: console, file, eventlog (default console, or eventlog with -logon-task)")
 	flags.StringVar(&o.log.Directory, "log-dir", "", "file log directory; relative paths use the executable directory")
 	logLevel := flags.String("log-level", "info", "minimum event level: debug, info, warn, error")
 	debug := flags.Bool("debug", false, "alias for -log-level debug")
@@ -95,6 +124,9 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	}
 	if o.log.Output == "" {
 		o.log.Output = "console"
+		if o.logonTask {
+			o.log.Output = "eventlog"
+		}
 	}
 	if err := o.log.Validate(); err != nil {
 		return o, err
@@ -120,15 +152,8 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	return o, nil
 }
 
-// run prints the bound address to stdout, then serves until cancellation or a listener error.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) (result error) {
-	o, err := parseOptions(args, stderr)
-	if errors.Is(err, flag.ErrHelp) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+// serve reports the bound address to stdout and serves until cancellation or a listener error.
+func serve(ctx context.Context, o options, stdout, stderr io.Writer) (result error) {
 	if o.log.Directory != "" && !filepath.IsAbs(o.log.Directory) {
 		executable, err := os.Executable()
 		if err != nil {
