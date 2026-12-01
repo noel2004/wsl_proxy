@@ -48,9 +48,9 @@ run cleanup; remove a stale socket/directory only after confirming its daemon is
 gone. Existing socket paths are never automatically unlinked, even if stale.
 
 Avoid starting a new daemon on every shell startup without tracking the old one.
-The exported PID belongs to this daemon, not the Windows service or native Linux
-`ssh-agent`. Environment variables are inherited by subsequently launched
-applications; already-running applications may retain an older socket setting.
+The exported PID belongs to this daemon. Applications launched from the shell
+inherit these variables. Already-running applications may retain an older socket
+setting.
 
 ## Socket paths, diagnostics, and foreground mode
 
@@ -107,11 +107,10 @@ one agent byte stream between unrelated clients and never reconnects/replays an
 existing request after a failure. New local clients can connect after Windows
 recovers without restarting the Linux daemon.
 
-Startup readiness means the local socket is ready, not that the Windows service
-or pipe is available. UDP connections are opened lazily when local clients
-connect. A Windows target-open failure closes the local socket. The protocol does
-not transmit detailed Windows pipe errors to Linux; consult Windows Event Viewer
-for the actual cause. Increasing `-connect-timeout` does not increase the wire
+Startup readiness means the local socket is listening. Each local client
+connection opens a UDP stream to the Windows proxy. A Windows target-open
+failure closes the local socket. Check the Windows proxy's configured log
+output for the pipe error. Increasing `-connect-timeout` does not increase the wire
 profile's built-in opening timeout. No per-request read deadline is imposed,
 because legitimate provider approval can take time; transport keepalive and
 failure timers remain active.
@@ -125,10 +124,10 @@ client. Windows named pipes do not support request-side half-close.
 Private Unix socket permissions restrict local Linux users. They do not add
 authentication to the Windows UDP endpoint. The existing trusted-local-host,
 loopback server, and mirrored-networking assumptions still apply. See
-[Windows service deployment](windows-service.md) for service identity and pipe
-access implications.
+[Windows SSH-agent access boundary](windows-ssh-agent.md#access-boundary) for
+the Windows identity used to open the pipe.
 
-## Verification and the service account
+## Verification
 
 Tests use isolated Unix sockets and fake transport/target peers for concurrent
 transfers, EOF, admission limits, shutdown during I/O/opening, target failure,
@@ -146,18 +145,6 @@ WSL_PROXY_TEST_ADDR=127.0.0.1:22122 \
 This test does not add/remove keys, request signatures, perform SSH login, or
 access private-key files. It requires Linux `ssh-add` on PATH.
 
-Observed on 2026-11-30: the existing Windows service was Running as
-`NT AUTHORITY\LocalService` on port 22122. Both the Linux daemon and a direct Go
-client reached it, but its Application events reported `target_open_failed` with
-`Access is denied` for `\\.\pipe\openssh-ssh-agent`. This is a service-account pipe
-access issue; SCM Running does not imply agent access. Use the service's **Log On**
-settings to select an account appropriate for the provider, and verify its session
-requirements. The daemon cannot grant Windows pipe access or bypass provider
-consent. See the [service account discussion](windows-service.md#account-and-agent-availability).
-
-On the same date, a temporary foreground Windows proxy under the desktop account
-successfully served two stock `ssh-add -l` queries through the detached Linux
-daemon, each returning five public identity entries. The temporary proxy and test
-daemon were stopped afterward. This verifies the Unix-socket/UDP path but does
-not establish access from LocalService. Signing and real SSH authentication are
-intentionally untested.
+On 2026-11-30, a foreground Windows proxy under the desktop account served two
+stock `ssh-add -l` queries through the detached Linux daemon. Each returned five
+public identities.

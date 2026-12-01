@@ -17,7 +17,12 @@ import (
 )
 
 func TestRunValidation(t *testing.T) {
-	for _, args := range [][]string{{"-listen", "0.0.0.0:55222"}, {"-listen", ":55222"}, {"-listen", "localhost:55222"}, {"-pipe", `C:\file`}, {"-target", ""}, {"-max-sessions", "0"}, {"-open-timeout", "0"}, {"unexpected"}} {
+	for _, args := range [][]string{
+		{"-listen", "0.0.0.0:55222"}, {"-listen", ":55222"}, {"-listen", "localhost:55222"},
+		{"-pipe", `C:\file`}, {"-target", ""}, {"-max-sessions", "0"}, {"-open-timeout", "0"},
+		{"-log-output", "file"}, {"-log-level", "verbose"}, {"-debug", "-log-level", "info"},
+		{"-ssh-agent", "-pipe", `\\.\pipe\test`}, {"unexpected"},
+	} {
 		if err := run(context.Background(), args, io.Discard, io.Discard); err == nil {
 			t.Errorf("accepted %v", args)
 		}
@@ -98,32 +103,13 @@ func TestRunConfiguredPipeAndShutdown(t *testing.T) {
 	}
 }
 
-func TestServiceOptionsAndCanonicalArguments(t *testing.T) {
-	for _, args := range [][]string{
-		{"-service", "-install-service"}, {"-service", "-listen", "127.0.0.1:0"},
-		{"-install-service", "-service-name", `bad\source`}, {"-log-output", "file"},
-		{"-log-level", "verbose"}, {"-debug", "-log-level", "info"},
-		{"-ssh-agent", "-pipe", `\\.\pipe\test`},
-	} {
-		if _, err := parseOptions(args, io.Discard); err == nil {
-			t.Errorf("accepted %v", args)
-		}
-	}
-	o, err := parseOptions([]string{"-install-service", "-log-output", "file,eventlog", "-log-dir", `C:\ProgramData\WSL Proxy\logs`, "-pipe", `\\.\pipe\custom pipe`, "-target", `name with "quotes"`}, io.Discard)
+func TestDefaultOptions(t *testing.T) {
+	o, err := parseOptions(nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := parseOptions(o.serviceArgs(), io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !runtime.service || runtime.install || runtime.pipe != o.pipe || runtime.target != o.target || runtime.log != o.log {
-		t.Fatalf("configuration lost: %+v", runtime)
-	}
-	foreground, _ := parseOptions(nil, io.Discard)
-	service, _ := parseOptions([]string{"-service"}, io.Discard)
-	if foreground.listen != defaultListen || foreground.log.Output != "console" || service.log.Output != "eventlog" {
-		t.Fatal("wrong mode defaults")
+	if o.listen != defaultListen || o.log.Output != "console" {
+		t.Fatalf("unexpected defaults: %+v", o)
 	}
 }
 

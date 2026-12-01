@@ -9,10 +9,8 @@ a local IPC endpoint, not an SSH server on port 22 and not a filesystem file.
 See Microsoft's [agent implementation](https://github.com/PowerShell/openssh-portable/blob/latestw_all/contrib/win32/win32compat/ssh-agent/agent.c).
 
 1Password supports Microsoft OpenSSH clients on Windows through the agent
-interface. In this development host, 1Password owns the same pipe while the
-native `ssh-agent` service is disabled. Direct pipe tests and the complete proxy
-test both succeeded against that agent. Service status alone therefore does not
-indicate whether the pipe is available. See 1Password's
+interface. On the development host, 1Password owns the same pipe. Direct pipe
+tests and the complete proxy test both succeeded against that agent. See 1Password's
 [compatibility documentation](https://developer.1password.com/docs/ssh/agent/compatibility/).
 
 The proxy forwards bytes and does not add, remove, interpret, or store SSH keys.
@@ -64,8 +62,8 @@ it supplies typed Win32 calls and constants without CGO. See the
 
 The open requests `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`, permitting
 identity inspection without granting pipe-based impersonation. This worked with
-the installed 1Password agent. The native OpenSSH service was not exercised;
-its source uses the connecting process's token. A provider requiring a different
+the installed 1Password agent. The native OpenSSH implementation uses the
+connecting process's token. A provider requiring a different
 impersonation level would need an explicit adapter decision. See Microsoft's
 [CreateFileW security flags](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew).
 
@@ -105,13 +103,22 @@ supported; combining the two flags is rejected. Linux/macOS meanings of
 | `-ssh-agent` | `false` | Windows shorthand for selecting the default agent pipe; mutually exclusive with `-pipe` |
 | `-max-sessions` | `128` | Active target sessions, including opens in progress |
 | `-open-timeout` | `5s` | Maximum wait to open a busy pipe |
+| `-log-output` | `console` | One or more comma-separated destinations, `console` (stderr), `file` (JSON lines), or `eventlog` (Windows Application log) |
+| `-log-dir` | Unset | Required for file output. Relative directories resolve from the executable's directory |
+| `-log-level` | `info` | Minimum severity (`debug`, `info`, `warn`, or `error`) |
 | `-debug` | `false` | Alias for `-log-level debug`; failures are already logged at info/warn/error levels |
 
-The stdout readiness line reports the bound address and configured target. It
-does not assert the pipe exists: each connection opens it lazily. Normal logs go
-to stderr. Ctrl+C cancels pending opens, closes the listener and target handles,
-and joins forwarding workers. Native service mode, install/update commands, and
-console/file/Event Log options are described in [Windows service deployment](windows-service.md).
+The stdout readiness line reports the bound address and configured target.
+Each connection opens the pipe on demand. Ctrl+C cancels pending opens, closes
+the listener and target handles, and joins forwarding workers.
+
+File output appends to `WSLProxy.log` in the selected directory. It rotates at
+10 MiB and keeps three backups. Use a separate log directory for each concurrent
+instance. Each connection's open and close records share a process-local
+`session` number, target name, and peer address. The close record's `reason`
+distinguishes an ordinary `peer_closed` from failures such as
+`peer_idle_timeout`, `delivery_timeout`, or `target_open_failed`. Stream payloads
+are excluded from logs.
 
 The transport retains its server-wide 65,535-ID ceiling, FIFO allocation,
 quarantine, and 64 MiB default payload budget. The server separately admits up to
@@ -119,6 +126,27 @@ quarantine, and 64 MiB default payload budget. The server separately admits up t
 session (at most 8 MiB by default). Pipe buffers, goroutine stacks, and transport
 metadata are additional. Target-open failures, unknown names, or server overload
 reset the stream; wire-v1 OPENED still confirms only transport admission.
+
+### Windows Event Log
+
+Run the proxy with `-log-output eventlog` to send records to **Event Viewer →
+Windows Logs → Application** under source `WSLProxy`. Use
+`-log-output console,eventlog` to keep stderr output as well. Debug and info
+records use Information (event ID 1), warnings use Warning (2), and errors use
+Error (3). The configured `-log-level` applies to all outputs.
+
+The **Details** tab contains the JSON record even on a fresh host. For formatted
+messages on the **General** tab, an administrator can associate a new
+`WSLProxy` source with the Windows message resource once in Windows PowerShell
+5.1.
+
+```powershell
+New-EventLog -LogName Application -Source WSLProxy -MessageResourceFile "$env:SystemRoot\System32\EventCreate.exe"
+```
+
+Windows writes events from an unregistered source to the Application log.
+[Microsoft's event source reference](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registereventsourcew) ·
+[New-EventLog reference](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/new-eventlog?view=powershell-5.1)
 
 ## Access boundary
 
@@ -183,10 +211,8 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 Observed on 2026-11-05: Windows AMD64 (build 26300), WSL2, Go 1.26.10. Direct
 Windows pipe access and Linux → UDP → Windows CLI → 1Password each returned two
 valid replies with five identities. Ctrl+C stopped the real CLI successfully.
-The native OpenSSH service was disabled and was not enabled; its runtime behavior
-was not verified. Windows ARM64 is compile-only. Key signing, 1Password consent
-prompts, real SSH login, IPv6 interop, and native Service Control Manager behavior
-are not covered by these results.
+Windows ARM64 is compile-only. The native OpenSSH provider, key signing,
+1Password consent prompts, real SSH login, and IPv6 interop remain untested.
 
 ### Linux and Windows OpenSSH identity comparison
 
@@ -205,16 +231,18 @@ env -u SSH_AUTH_SOCK WSL_INTEROP=/run/WSL/804_interop \
 
 The interop socket path was specific to this WSL session. The comparison
 exercised public identity enumeration with stock OpenSSH clients. Signing and
-SSH login remain untested. The Linux bridge was a test fixture; a packaged
-Unix-socket command remained deferred. Native service support was added later;
-these historical agent results do not verify service-account access. The packaged
-Linux daemon is now available; see [Linux SSH-agent daemon](linux-agent.md).
+SSH login remain untested. The Linux bridge was a test fixture. For the packaged
+command, see [Linux SSH-agent daemon](linux-agent.md).
 
 ## Troubleshooting
 
+- For a UDP bind failure, check for a competing listener with
+  `Get-NetUDPEndpoint -LocalPort 22122` and check Windows port exclusions with
+  `netsh interface ipv4 show excludedportrange protocol=udp` (use `ipv6` for
+  an IPv6 bind). To change ports, set `-listen` on the proxy and `-server` on
+  the Linux daemon to the same endpoint.
 - A missing-pipe error means the configured provider is unavailable or its name
-  differs. Check 1Password's SSH-agent setting first if it owns the pipe. Enabling
-  the native agent simultaneously is not required.
+  differs. Check 1Password's SSH-agent setting first if it owns the pipe.
 - Access denied usually requires checking the launching Windows account and pipe
   ACL. Run the proxy as the normal desktop user associated with the agent.
 - Target failures are logged at warn/error by default; `-debug` adds target-open

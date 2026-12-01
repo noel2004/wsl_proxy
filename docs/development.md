@@ -6,10 +6,11 @@ The module is `github.com/noel2004/wsl_proxy`, requiring Go 1.26.0 and preferrin
 the Go 1.26.10 toolchain. The transport package implements reliable UDP streams
 with deterministic state-machine tests and Linux/Windows UDP integration tests.
 The public client wrapper, bounded forwarding core, Windows named-pipe adapter,
-foreground Windows CLI, native service lifecycle/installation, and leveled
-console/file/Event Log outputs are implemented. The Linux `wsl-proxy-agent`
-daemon adds a private Unix-socket wrapper and POSIX-shell exports. `golang.org/x/sys/windows` provides typed Win32 pipe and service
-calls; builds do not require CGO.
+Windows console application, and leveled console, file, and Windows Event Log
+outputs are implemented.
+The Linux `wsl-proxy-agent` daemon adds a private Unix-socket wrapper and
+POSIX-shell exports. The Windows adapter uses `golang.org/x/sys/windows` for
+typed Win32 pipe calls and builds with CGO disabled.
 
 The behavioral contract is in [protocol.md](protocol.md). The implemented wire
 encoding, lifecycle, and API are specified in [wire-v1.md](wire-v1.md).
@@ -18,15 +19,14 @@ encoding, lifecycle, and API are specified in [wire-v1.md](wire-v1.md).
 
 | Location | Responsibility |
 | --- | --- |
-| `cmd/wsl-proxy-server/` | Windows foreground/service entry point, flags, and configuration |
+| `cmd/wsl-proxy-server/` | Windows console entry point, flags, and configuration |
 | `cmd/wsl-proxy-agent/` | Linux daemon/foreground entry point, re-exec readiness, and shell exports |
 | `internal/agent/` | Private Unix socket ownership, bounded client connections, and forwarding via the public client library |
 | `client/` | Importable Go client library and connection API |
 | `internal/transport/` | Platform-independent packet codec, connection state, windows, ACKs, retries, and scheduling |
 | `internal/server/` | Target registry, admission, connection lifecycle, and forwarding |
 | `internal/target/` | Windows resource adapters, beginning with named pipes |
-| `internal/service/` | Windows Service lifecycle, registration, and executable-path updates |
-| `internal/logging/` | Leveled console, rotating JSON files, and Windows Event Log sinks |
+| `internal/logging/` | Leveled console output, rotating JSON log files, and Windows Event Log records |
 | `internal/testpipe/` | Isolated Windows named-pipe fixtures for runtime tests |
 | `e2e-bench/` | Configurable in-process datagram network, end-to-end benchmark, and transport client usage example |
 | `formal/transport/` | Quint abstraction of established transport lifecycle, fault scenarios, and finite-state liveness checks |
@@ -36,11 +36,6 @@ build constraints or `_windows.go` files for platform-specific implementation.
 Prefer dependencies that preserve straightforward cross-compilation without
 CGO. Do not introduce KCP or QUIC as the transport without revisiting the agreed
 custom-stack decision.
-
-The foreground server logs to stdout/stderr and handles terminal shutdown. The
-Service Control Manager wrapper shares the forwarding core and only reports
-Running after a successful bind. Service account selection affects resource
-access; see [Windows service deployment](windows-service.md).
 
 ## Build and test workflow
 
@@ -130,10 +125,7 @@ No signing or private-key operations are tested.
    arguments, Windows runtime tests, and actual WSL-to-1Password identity queries.
    Only loopback binds are accepted. Authentication and broader deployment remain
    future work; native OpenSSH runtime/signing still need verification.
-5. Implemented: optional native service integration around the same server core,
-   install/update commands, and leveled console/file/Event Log records. See the
-   service guide for runtime verification limits.
-6. Implemented: Linux Unix-socket SSH-agent daemon on the public client library,
+5. Implemented: Linux Unix-socket SSH-agent daemon on the public client library,
    with detached/foreground modes and shell exports. See [linux-agent.md](linux-agent.md).
 
 Keep connection admission, buffer budgets, and target handles bounded. Treat the
@@ -144,6 +136,6 @@ establishes practical limits.
 
 A transport change is complete when relevant deterministic tests pass, Linux
 library checks pass, and the Windows server cross-compiles. Changes to named-pipe
-or service behavior additionally need actual Windows verification, or an explicit
+or console behavior additionally need actual Windows verification, or an explicit
 record that this part could not be tested. Update the protocol whenever observable
 wire behavior changes.

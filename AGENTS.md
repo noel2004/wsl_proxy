@@ -25,9 +25,9 @@ baseline deployment assumption.
 The module is `github.com/noel2004/wsl_proxy`, requiring Go 1.26.0 with preferred
 toolchain Go 1.26.10. `internal/transport` implements the UDP protocol, stream API,
 and deterministic and socket-level tests. The public `client` wrapper, bounded
-server core, Windows named-pipe adapter, foreground Windows CLI, native service
-mode, leveled console/file/Event Log outputs, and the Linux Unix-socket daemon
-are implemented. See `docs/windows-service.md` and `docs/linux-agent.md` for
+server core, Windows named-pipe adapter, Windows console application, leveled
+console/file/Event Log outputs, and the Linux Unix-socket daemon are implemented.
+See `docs/windows-ssh-agent.md` and `docs/linux-agent.md` for
 deployment. Live agent tests must only enumerate public identities unless
 signing or another privileged agent operation is explicitly requested.
 `docs/windows-ssh-agent.md` records actual Windows/WSL tests against 1Password.
@@ -36,8 +36,8 @@ signing or another privileged agent operation is explicitly requested.
 
 - Implement a custom reliable UDP transport; do not substitute KCP, QUIC, or TCP
   without an explicit design change.
-- Default the server to foreground execution with stdout/stderr logging. Native
-  Windows Service support is an optional mode sharing the same server core.
+- Run the Windows server in the foreground, with readiness on stdout and logs
+  on stderr by default.
 - Keep the Linux interface a reusable Go library. Prefer a `net.Conn`-compatible
   stream API when settling its public interface.
 - Use a server-wide ceiling of 65,535 logical connections, FIFO allocation of
@@ -85,7 +85,7 @@ Run `make check` for formatting, vet, tests, and host and Windows AMD64 package
 builds. Use `make build-windows WINDOWS_ARCH=arm64` to check Windows ARM64. These
 targets also cross-compile the executable. `make test-windows` executes Windows
 tests through WSL interop. Use race detection when supported and appropriate. Run actual
-Windows integration checks for named pipes and service behavior when available;
+Windows integration checks for named pipes and console shutdown when available;
 cross-compilation alone is not runtime verification. State any untested portion.
 
 Documentation-only edits need link and consistency checks, not synthetic tests.

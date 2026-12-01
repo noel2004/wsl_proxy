@@ -4,12 +4,11 @@ A Go project for accessing Windows-hosted communication resources from Linux
 under WSL. The first use case is forwarding a byte stream to the Windows OpenSSH
 agent named pipe.
 
-The foreground Windows CLI proxies a configured local named pipe over the custom
+The Windows console application proxies a configured local named pipe over the custom
 reliable UDP transport. Its default pipe works with Windows OpenSSH and 1Password's
 SSH agent. The `client` package provides a reusable `net.Conn`-compatible Go API.
-Native Windows Service mode and leveled console, rotating-file, and Windows Event
-Log outputs are available. The Linux `wsl-proxy-agent` daemon exposes a private
-Unix socket for ordinary SSH clients.
+The Linux `wsl-proxy-agent` daemon exposes a private Unix socket for ordinary SSH
+clients.
 
 ## Run the Windows server from WSL
 
@@ -25,12 +24,19 @@ all options. On Windows, `-ssh-agent` is shorthand for
 these flags exist only in Windows builds; Linux/macOS aliases are not implemented.
 Ctrl+C stops the foreground process and closes its active connections.
 
+The server prints its listening address to stdout and logs to stderr. To also
+write rotating JSON logs to `logs\WSLProxy.log` alongside the executable, add
+`-log-output console,file -log-dir logs`. To also log to **Event Viewer →
+Windows Logs → Application**, use `-log-output console,eventlog` and look for
+source `WSLProxy`. Use `-log-level` to select `debug`, `info` (default), `warn`,
+or `error`.
+
 Only loopback binds are accepted. The transport has no authentication or
 encryption: local clients can access the agent through the proxy's Windows
 identity. Use this initial version only on a trusted local host. For 1Password,
-enable its SSH agent; a stopped native Windows `ssh-agent` service is expected
-when 1Password owns the pipe. See [Windows SSH-agent findings](docs/windows-ssh-agent.md)
-for protocol details, access implications, and troubleshooting.
+enable its SSH agent and run the proxy as the desktop user who owns the agent.
+See [Windows SSH-agent findings](docs/windows-ssh-agent.md) for protocol details,
+access implications, and troubleshooting.
 
 Connect from Go using the logical name, without a Windows path:
 
@@ -62,35 +68,9 @@ The daemon detaches, creates a private Unix socket, and prints `SSH_AUTH_SOCK` a
 `-a PATH`, or use `-foreground` for diagnostics. Stop it with
 `kill "$SSH_AGENT_PID"` and `unset SSH_AUTH_SOCK SSH_AGENT_PID`.
 
-Socket readiness does not guarantee Windows pipe access. The existing service
-was observed running as LocalService but returning **Access is denied** for the
-agent pipe; choose an appropriate service identity or use the foreground Windows
-proxy under the desktop user. See the [Linux daemon guide](docs/linux-agent.md)
-for lifecycle, limits, logging, and read-only testing.
-
-## Windows Service and event logging
-
-Copy the executable to a stable local Windows directory. From an **Administrator
-PowerShell** in that directory:
-
-```powershell
-.\wsl-proxy-server-amd64.exe -install-service -ssh-agent
-Start-Service WSLProxy
-```
-
-The installer stores this executable's absolute path, registers an automatic-start
-service, and enables the Event Viewer **Windows Logs → Application** source
-`WSLProxy`. Rerunning it from a new executable location updates the registered
-path and runtime options; restart the service to apply changes. Updates preserve
-the existing account, startup policy, and recovery settings. New installations
-use **LocalService**; agent access depends on that account and the provider, so
-this does not establish access to a desktop user's 1Password agent.
-
-For file logs, add `-log-output file,eventlog -log-dir C:\ProgramData\WSLProxy\logs`
-and grant the service account write access to that directory. `-log-level` accepts
-`debug`, `info` (default), `warn`, or `error`. The same logging flags work in
-foreground mode. See the [service guide](docs/windows-service.md) for account
-selection, port exclusions, logging levels, upgrade, and removal.
+Each local connection opens the Windows pipe on demand. See the
+[Linux daemon guide](docs/linux-agent.md) for lifecycle, limits, logging, and
+read-only testing.
 
 ## Development setup
 
@@ -144,11 +124,6 @@ Windows server
 Startup-configured Windows target
 ```
 
-The Windows server runs in the foreground by default, logging to stdout/stderr.
-The optional `-service` mode uses the same core under Windows Service Control
-Manager. `-install-service` registers or updates the executable location and
-runtime flags. See [Windows service deployment](docs/windows-service.md).
-
 The Linux side retains its reusable Go library, with `wsl-proxy-agent` as a Unix
 socket wrapper for ordinary SSH clients. The connection abstraction is an
 ordered bidirectional byte stream implementing `net.Conn`. `client.Config`,
@@ -184,7 +159,6 @@ remaining stale-packet ambiguity documented in the protocol.
 - [Development guide](docs/development.md): planned package boundaries, build
   workflow, and implementation milestones.
 - [Linux SSH-agent daemon](docs/linux-agent.md): shell exports, Unix socket setup, lifecycle, and verification.
-- [Windows service deployment](docs/windows-service.md): service installation, accounts, event logging, and port selection.
 - [Windows SSH-agent findings](docs/windows-ssh-agent.md): named-pipe behavior,
   OpenSSH/1Password compatibility, CLI configuration, and Windows/WSL results.
 - [Formal models](formal/README.md): Quint transport lifecycle model, exhaustive

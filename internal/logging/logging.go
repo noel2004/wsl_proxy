@@ -15,18 +15,14 @@ import (
 )
 
 // Config selects one or more comma-separated destinations. File logs are JSON
-// lines, bounded to 10 MiB per file with three backups. Source identifies both
-// the Event Log source and file basename, and must be a safe filename component.
+// lines in WSLProxy.log, bounded to 10 MiB per file with three backups.
 type Config struct {
-	Output, Directory, Source string
-	Level                     slog.Level
+	Output, Directory string
+	Level             slog.Level
 }
 
-// Validate checks sink selection without creating files or opening Event Log.
+// Validate checks sink selection before creating files.
 func (c Config) Validate() error {
-	if c.Source == "" || strings.ContainsAny(c.Source, `/\:`) || c.Source == "." || c.Source == ".." {
-		return errors.New("invalid log source")
-	}
 	seen := map[string]bool{}
 	for _, output := range strings.Split(c.Output, ",") {
 		if seen[output] {
@@ -49,15 +45,15 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Open fails if any requested sink cannot be opened, releasing earlier sinks.
-// Runtime sink errors are reported to stderr; other sinks still receive records.
+// Open returns a logger and a function to close its outputs after logging stops.
+// A setup failure closes earlier outputs. Runtime write errors go to stderr.
 func Open(c Config, stderr io.Writer) (*slog.Logger, func() error, error) {
 	if err := c.Validate(); err != nil {
 		return nil, nil, err
 	}
 	stderr = &lockedWriter{writer: stderr}
 	var closers []io.Closer
-	closeAll := func() error {
+	closeLogs := func() error {
 		var errs []error
 		for _, closer := range closers {
 			errs = append(errs, closer.Close())
@@ -67,31 +63,26 @@ func Open(c Config, stderr io.Writer) (*slog.Logger, func() error, error) {
 	h := &multiHandler{fallback: stderr}
 	opts := &slog.HandlerOptions{Level: c.Level}
 	for _, output := range strings.Split(c.Output, ",") {
-		var handler slog.Handler
-		var err error
 		switch output {
 		case "console":
-			handler = slog.NewTextHandler(stderr, opts)
+			h.handlers = append(h.handlers, slog.NewTextHandler(stderr, opts))
 		case "file":
-			var writer *rotatingFile
-			writer, err = openRotatingFile(filepath.Join(c.Directory, c.Source+".log"), 10<<20)
-			if err == nil {
-				closers = append(closers, writer)
-				handler = slog.NewJSONHandler(writer, opts)
+			writer, err := openRotatingFile(filepath.Join(c.Directory, "WSLProxy.log"), 10<<20)
+			if err != nil {
+				return nil, nil, errors.Join(err, closeLogs())
 			}
+			h.handlers = append(h.handlers, slog.NewJSONHandler(writer, opts))
+			closers = append(closers, writer)
 		case "eventlog":
-			var closer io.Closer
-			handler, closer, err = openEventLog(c.Source, opts)
-			if err == nil {
-				closers = append(closers, closer)
+			handler, closer, err := openEventLog(opts)
+			if err != nil {
+				return nil, nil, errors.Join(err, closeLogs())
 			}
+			h.handlers = append(h.handlers, handler)
+			closers = append(closers, closer)
 		}
-		if err != nil {
-			return nil, nil, errors.Join(err, closeAll())
-		}
-		h.handlers = append(h.handlers, handler)
 	}
-	return slog.New(h), closeAll, nil
+	return slog.New(h), closeLogs, nil
 }
 
 type multiHandler struct {
@@ -127,7 +118,7 @@ func (h *multiHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 	if err := errors.Join(errs...); err != nil {
 		// slog discards Handler errors. Report explicitly without recursively
-		// invoking the failed sink. stderr remains a best-effort fallback in SCM.
+		// invoking the failed sink.
 		fmt.Fprintf(h.fallback, "log output failed: %v\n", err)
 		return err
 	}

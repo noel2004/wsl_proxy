@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"sync"
 
-	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc/eventlog"
 )
 
@@ -18,7 +17,7 @@ type eventState struct {
 	log    eventWriter
 }
 
-// eventWriter isolates severity mapping from registry/admin privileges in tests.
+// eventWriter lets tests verify records without writing to the host's Application log.
 type eventWriter interface {
 	Info(uint32, string) error
 	Warning(uint32, string) error
@@ -29,18 +28,12 @@ type eventHandler struct {
 	json  slog.Handler
 }
 
-func openEventLog(source string, opts *slog.HandlerOptions) (slog.Handler, io.Closer, error) {
-	// RegisterEventSource itself accepts unregistered names, yielding records
-	// without readable messages. Require the installer to register the source.
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
-		`SYSTEM\CurrentControlSet\Services\EventLog\Application\`+source, registry.QUERY_VALUE)
+// Windows routes an unregistered source to the Application log. The JSON record
+// is available as event data even when the host has no message resource for it.
+func openEventLog(opts *slog.HandlerOptions) (slog.Handler, io.Closer, error) {
+	log, err := eventlog.Open("WSLProxy")
 	if err != nil {
-		return nil, nil, fmt.Errorf("Event Log source %q unavailable; run -install-service as Administrator: %w", source, err)
-	}
-	key.Close()
-	log, err := eventlog.Open(source)
-	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("open Windows Event Log source WSLProxy: %w", err)
 	}
 	state := &eventState{log: log}
 	return &eventHandler{state, slog.NewJSONHandler(&state.buffer, opts)}, log, nil

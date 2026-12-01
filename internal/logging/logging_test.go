@@ -16,7 +16,7 @@ import (
 func TestFileAndConsoleLevelsAndConcurrentAttributes(t *testing.T) {
 	dir := t.TempDir()
 	var console bytes.Buffer
-	logger, closeLogs, err := Open(Config{Output: "console,file", Directory: dir, Source: "test", Level: slog.LevelWarn}, &console)
+	logger, closeLogs, err := Open(Config{Output: "console,file", Directory: dir, Level: slog.LevelWarn}, &console)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestFileAndConsoleLevelsAndConcurrentAttributes(t *testing.T) {
 	if err := closeLogs(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "test.log"))
+	data, err := os.ReadFile(filepath.Join(dir, "WSLProxy.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +84,8 @@ func TestRotationAndAppend(t *testing.T) {
 
 func TestInvalidDestinationAndFileFailure(t *testing.T) {
 	for _, cfg := range []Config{
-		{Output: "file", Source: "test"}, {Output: "unknown", Source: "test"},
-		{Output: "console,console", Source: "test"}, {Output: "console", Directory: "unused", Source: "test"},
+		{Output: "file"}, {Output: "unknown"},
+		{Output: "console,console"}, {Output: "console", Directory: "unused"},
 	} {
 		if _, _, err := Open(cfg, io.Discard); err == nil {
 			t.Fatalf("accepted %+v", cfg)
@@ -95,7 +95,7 @@ func TestInvalidDestinationAndFileFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "test.log"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Open(Config{Output: "file", Directory: filepath.Join(dir, "test.log"), Source: "test"}, io.Discard); err == nil {
+	if _, _, err := Open(Config{Output: "file", Directory: filepath.Join(dir, "test.log")}, io.Discard); err == nil {
 		t.Fatal("accepted non-directory")
 	}
 }

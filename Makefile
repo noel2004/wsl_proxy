@@ -25,7 +25,7 @@ vet:
 build:
 	$(GO) build ./...
 
-# Compile all Windows packages and the foreground/service executable, without CGO.
+# Compile all Windows packages and the console executable without CGO.
 build-windows:
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build ./...
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build -o bin/wsl-proxy-server-$(WINDOWS_ARCH).exe ./cmd/wsl-proxy-server
