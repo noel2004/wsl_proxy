@@ -80,15 +80,26 @@ func DialContext(ctx context.Context, address, target string, cfg Config) (*Conn
 	if err != nil {
 		return nil, err
 	}
-	network, local := "udp6", "[::]:0"
-	if remote.IP.To4() != nil {
-		network, local = "udp4", "0.0.0.0:0"
-	}
-	pc, err := net.ListenPacket(network, local)
+	// Connecting UDP lets the kernel deliver this peer's ICMP port refusal
+	// to the opening exchange. OPEN/OPENED still establishes the stream.
+	socket, err := net.DialUDP("udp", nil, remote)
 	if err != nil {
 		return nil, err
 	}
-	return DialPacket(ctx, pc, remote, target, cfg)
+	return DialPacket(ctx, connectedUDP{socket}, socket.RemoteAddr(), target, cfg)
+}
+
+// connectedUDP adapts a client's single-peer socket to the packet interface.
+// The kernel filters incoming datagrams and supplies the destination for Write.
+type connectedUDP struct{ *net.UDPConn }
+
+func (s connectedUDP) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, err := s.Read(b)
+	return n, s.RemoteAddr(), err
+}
+
+func (s connectedUDP) WriteTo(b []byte, _ net.Addr) (int, error) {
+	return s.Write(b)
 }
 
 // DialPacket owns pc, even on error, and uses it for one client connection. The

@@ -71,7 +71,9 @@ nor a session-generation field.
 
 ## Opening and admission
 
-The client binds a dedicated UDP socket and retries OPEN using exponential backoff
+`DialContext` connects a dedicated UDP socket to the specified peer. A socket
+error, such as a port refusal reported by the OS, ends the opening attempt.
+While the peer is silent, the client retries OPEN using exponential backoff
 until OPENED, REJECT, context cancellation, or the fixed connection timeout.
 OPENED must come from the requested peer and echo the request token and a compatible
 profile. A successful dial owns its socket until closure or failure.

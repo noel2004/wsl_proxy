@@ -107,13 +107,18 @@ one agent byte stream between unrelated clients and never reconnects/replays an
 existing request after a failure. New local clients can connect after Windows
 recovers without restarting the Linux daemon.
 
-Startup readiness means the local socket is listening. Each local client
-connection opens a UDP stream to the Windows proxy. A Windows target-open
-failure closes the local socket. Check the Windows proxy's configured log
-output for the pipe error. Increasing `-connect-timeout` does not increase the wire
-profile's built-in opening timeout. No per-request read deadline is imposed,
-because legitimate provider approval can take time; transport keepalive and
-failure timers remain active.
+Startup readiness means the local socket is listening. Each local client opens
+its own UDP stream to the Windows proxy. If Linux receives an ICMP port
+unreachable for the server address, the daemon logs `connection refused` and
+closes that client's Unix connection immediately. If packets are silently
+dropped, the daemon retries until `-connect-timeout` or the transport's
+five-second opening deadline, whichever comes first. In both cases the daemon
+stays available for the next client.
+
+A Windows target-open failure also closes the client's connection. Check the
+Windows proxy's configured log output for the pipe error. Once the stream
+opens, agent requests can wait for provider approval while transport keepalive
+and failure timers remain active.
 
 The default 128-session limit bounds the bridge's copy buffers to 8 MiB, plus the
 per-connection transport windows, workers, and OS buffers. Capacity exhaustion
