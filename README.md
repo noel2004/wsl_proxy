@@ -94,6 +94,26 @@ transport; target-open failures are reported by stream I/O. For ordinary Linux
 `ssh`/`ssh-add`, use the Unix-socket daemon below; `SSH_AUTH_SOCK` cannot point at
 a UDP address.
 
+### Smart App Control on Windows
+
+The Windows server executable is signed with a self-signed Authenticode
+certificate. That signature alone cannot satisfy Smart App Control (SAC), even
+if you import the certificate into the local machine's trusted certificate
+store. When Microsoft has no reputation verdict for an app, SAC requires a
+signature from a CA in the Microsoft Trusted Root Program.
+See the [Microsoft SAC overview](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview).
+
+The repository provides a custom App Control for Business (WDAC) policy modeled
+on SAC. It retains Microsoft's Intelligent Security Graph reputation checks and
+adds an explicit allow rule for executables signed with the
+[WSL Proxy deployment certificate](deploy/wsl-proxy-signing.cer). If your build
+uses a different signing certificate, build the policy with that certificate.
+
+The [WDAC deployment guide](deploy/WDAC/README.md) and policy files are in
+[`deploy/WDAC`](deploy/WDAC). The guide covers deploying the policy with CiTool,
+turning off built-in SAC, validating in Audit Mode, and switching the custom
+policy to Enforcement Mode.
+
 ## Run the Linux SSH-agent daemon
 
 ```sh
