@@ -10,6 +10,37 @@ SSH agent. The `client` package provides a reusable `net.Conn`-compatible Go API
 The Linux `wsl-proxy-agent` daemon exposes a private Unix socket for ordinary SSH
 clients.
 
+## Install the Linux SSH-agent daemon
+
+Build and install the local source from the repository root in WSL.
+
+```sh
+go install ./cmd/wsl-proxy-agent
+```
+
+Add this to `~/.bashrc` in place of any existing `ssh-agent` startup command.
+Use your Go install directory in the `PATH` line if you configure `GOBIN` or
+use a custom `GOPATH`.
+
+```bash
+export PATH="$HOME/go/bin:$PATH"
+
+if [[ $- == *i* && ! -S ${SSH_AUTH_SOCK:-} ]] &&
+    wsl_proxy_env=$(wsl-proxy-agent -s); then
+    eval "$wsl_proxy_env" >/dev/null
+    trap "if [[ -S ${SSH_AUTH_SOCK@Q} ]]; then
+        kill $SSH_AGENT_PID 2>/dev/null || true
+    fi" EXIT
+fi
+unset wsl_proxy_env
+```
+
+Interactive shells with an existing agent socket reuse it. A shell that starts
+the proxy exports `SSH_AUTH_SOCK` and `SSH_AGENT_PID` and stops it on exit. If
+your `.bashrc` already has an `EXIT` trap, incorporate the cleanup into it.
+Start the [Windows server](#run-the-windows-server-from-wsl), then open a new
+WSL shell and run `ssh-add -l`.
+
 ## Run the Windows server from WSL
 
 Install the Linux build tools `openssl` (3.x) and `osslsigncode`. Each Windows
